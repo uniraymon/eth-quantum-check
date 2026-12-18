@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>以太坊 / ERC-20 地址量子暴露檢查器</title>
+<style>
+  :root{
+    --bg:#0f1218; --panel:#171b24; --line:#262c39; --text:#e7eaf0; --muted:#8b93a5;
+    --green:#2fbf71; --amber:#f0a93b; --red:#ef5350; --blue:#7b8cff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,"Segoe UI","Microsoft JhengHei","PingFang TC",sans-serif;line-height:1.6}
+  .wrap{max-width:760px;margin:0 auto;padding:32px 18px 64px}
+  h1{font-size:26px;margin:0 0 6px}
+  .sub{color:var(--muted);margin:0 0 24px}
+  textarea{width:100%;min-height:96px;background:var(--panel);color:var(--text);border:1px solid var(--line);
+    border-radius:10px;padding:12px 14px;font:14px ui-monospace,Consolas,monospace;resize:vertical}
+  textarea:focus{outline:2px solid var(--blue);border-color:transparent}
+  .row{display:flex;gap:10px;align-items:center;margin:12px 0 4px;flex-wrap:wrap}
+  button{background:var(--blue);color:#0a0d1f;border:0;border-radius:8px;padding:10px 22px;font-size:15px;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.5;cursor:wait}
+  .hint{color:var(--muted);font-size:13px}
+  .card{background:var(--panel);border:1px solid var(--line);border-left-width:5px;border-radius:10px;padding:16px 18px;margin-top:14px}
+  .card.safe{border-left-color:var(--green)} .card.warn{border-left-color:var(--amber)}
+  .card.bad{border-left-color:var(--red)}  .card.info{border-left-color:var(--muted)}
+  .badge{display:inline-block;font-weight:700;font-size:14px;padding:2px 10px;border-radius:99px;margin-bottom:6px}
+  .safe .badge{background:#12311f;color:var(--green)} .warn .badge{background:#3a2c10;color:var(--amber)}
+  .bad .badge{background:#3c1717;color:var(--red)}   .info .badge{background:#222733;color:var(--muted)}
+  .addr{font:13px ui-monospace,Consolas,monospace;word-break:break-all;color:var(--muted);margin-bottom:8px}
+  .addr a{color:var(--blue);text-decoration:none}
+  .why{margin:6px 0 10px}
+  .todo{background:#0f1218;border-radius:8px;padding:9px 12px;font-size:14px;margin-top:10px}
+  table{width:100%;border-collapse:collapse;margin-top:6px;font-size:14px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600}
+  td.n{font-variant-numeric:tabular-nums}
+  tr.sent td:nth-child(2){color:var(--red);font-weight:700}
+  .tok{font-size:14px;margin-top:8px}
+  details{margin-top:30px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+  summary{cursor:pointer;font-weight:600}
+  code{font:13px ui-monospace,Consolas,monospace;background:#0f1218;padding:1px 5px;border-radius:4px}
+  .foot{color:var(--muted);font-size:13px;margin-top:28px}
+  .foot li{margin-bottom:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>以太坊 / ERC-20 地址量子暴露檢查器</h1>
+  <p class="sub">貼上以 <code>0x</code> 開頭的地址（可一次貼多個，一行一個），檢查它的公鑰是否已因發出過交易而公開。同時查 Ethereum、Base、Arbitrum、Optimism、Polygon、BNB Chain。</p>
+
+  <textarea id="input" spellcheck="false" placeholder="例如：0x1234…abcd（一行一個，最多 10 個）"></textarea>
+  <div class="row">
+    <button id="go">檢查</button>
+    <span class="hint">只貼<b>地址</b>。絕對不要貼助記詞或私鑰。</span>
+  </div>
+  <div id="results"></div>
+
+  <details>
+    <summary>判斷規則（點開看）</summary>
+    <p>以太坊地址 = 公鑰雜湊後的後 20 bytes。只要這個地址<b>發出過任何一筆交易</b>（轉 ETH、轉 ERC-20、授權、跟合約互動，在任何一條 EVM 鏈上都算），簽章就能還原出公鑰，公鑰從此永久公開。</p>
+    <table>
+      <tr><th>狀態</th><th>意義</th></tr>
+      <tr><td>🟢 未暴露</td><td>所有查詢的鏈上，這個地址都沒發出過交易（nonce = 0）</td></tr>
+      <tr><td>🔴 已暴露＋有餘額</td><td>發出過交易，且仍有 ETH 或常見代幣，建議搬到新地址</td></tr>
+      <tr><td>⚠️ 已暴露＋無餘額</td><td>發出過交易，但目前是空的；別再用它收款</td></tr>
+    </table>
+    <p class="hint" style="margin-bottom:0">ERC-20 代幣和 ETH 在同一個地址、同一把私鑰下，沒有額外保護。同一把私鑰在各條 EVM 鏈上是同一個地址，所以任何一條鏈發過交易，其他鏈上的資產也跟著暴露。</p>
+  </details>
+
+  <ul class="foot">
+    <li><b>隱私：</b>檢查時，你貼的地址會從你的瀏覽器直接送到公開 RPC（publicnode.com）。本頁不儲存、不上傳資料到其他地方。</li>
+    <li><b>範圍：</b>只判斷「發出過交易」。若這個地址曾對鏈下訊息簽章（例如某些網站的登入簽章），公鑰也可能被別人拿到，這點無法從鏈上查出。餘額只算各鏈原生幣，以及 Ethereum 上的 USDT、USDC、DAI、WBTC、WETH。</li>
+    <li><b>合約地址</b>（Safe 多簽、代幣合約等）沒有單一私鑰，不適用本判斷。</li>
+    <li><b>現況：</b>目前還沒有能破解 ECDSA 的量子電腦；「暴露」是未來的潛在風險，不是現在就會被偷。結果僅供參考，不構成投資或資安建議。</li>
+  </ul>
+</div>
+
+<script>
+const MAX = 10;
+const CHAINS = [
+  {name:'Ethereum', sym:'ETH', rpc:'https://ethereum-rpc.publicnode.com', tokens:true},
+  {name:'Base', sym:'ETH', rpc:'https://base-rpc.publicnode.com'},
+  {name:'Arbitrum', sym:'ETH', rpc:'https://arbitrum-one-rpc.publicnode.com'},
+  {name:'Optimism', sym:'ETH', rpc:'https://optimism-rpc.publicnode.com'},
+  {name:'Polygon', sym:'POL', rpc:'https://polygon-bor-rpc.publicnode.com'},
+  {name:'BNB Chain', sym:'BNB', rpc:'https://bsc-rpc.publicnode.com'},
+];
+const TOKENS = [
+  {sym:'USDT', addr:'0xdac17f958d2ee523a2206206994597c13d831ec7', dec:6},
+  {sym:'USDC', addr:'0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', dec:6},
+  {sym:'DAI',  addr:'0x6b175474e89094c44da98b954eedeac495271d0f', dec:18},
+  {sym:'WBTC', addr:'0x2260fac5e5542a773aa44fbcfedf7c193bc2c599', dec:8},
+  {sym:'WETH', addr:'0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', dec:18},
+];
+
+/* ---------- Keccak-256 (for EIP-55 checksum validation) ---------- */
+const M64 = (1n << 64n) - 1n;
+const RC = [0x0000000000000001n,0x0000000000008082n,0x800000000000808an,0x8000000080008000n,0x000000000000808bn,0x0000000080000001n,
+  0x8000000080008081n,0x8000000000008009n,0x000000000000008an,0x0000000000000088n,0x0000000080008009n,0x000000008000000an,
+  0x000000008000808bn,0x800000000000008bn,0x8000000000008089n,0x8000000000008003n,0x8000000000008002n,0x8000000000000080n,
+  0x000000000000800an,0x800000008000000an,0x8000000080008081n,0x8000000000008080n,0x0000000080000001n,0x8000000080008008n];
+const ROT = [[0,36,3,41,18],[1,44,10,45,2],[62,6,43,15,61],[28,55,25,21,56],[27,20,39,8,14]];
+const rotl = (v, n) => n === 0 ? v : ((v << BigInt(n)) | (v >> BigInt(64 - n))) & M64;
+function keccakF(s){
+  for (let r = 0; r < 24; r++){
+    const C = [];
+    for (let x = 0; x < 5; x++) C[x] = s[x] ^ s[x+5] ^ s[x+10] ^ s[x+15] ^ s[x+20];
+    for (let x = 0; x < 5; x++){
+      const D = C[(x+4)%5] ^ rotl(C[(x+1)%5], 1);
+      for (let y = 0; y < 5; y++) s[x+5*y] ^= D;
+    }
+    const B = new Array(25);
+    for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++) B[y + 5*((2*x + 3*y) % 5)] = rotl(s[x+5*y], ROT[x][y]);
+    for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++)
+      s[x+5*y] = B[x+5*y] ^ ((~B[(x+1)%5 + 5*y] & M64) & B[(x+2)%5 + 5*y]);
+    s[0] ^= RC[r];
+  }
+}
+function keccak256(bytes){
+  const rate = 136, s = new Array(25).fill(0n);
+  const p = Array.from(bytes); p.push(0x01);
+  while (p.length % rate) p.push(0);
+  p[p.length - 1] |= 0x80;
+  for (let off = 0; off < p.length; off += rate){
+    for (let i = 0; i < rate / 8; i++){
+      let lane = 0n;
+      for (let b = 7; b >= 0; b--) lane = (lane << 8n) | BigInt(p[off + i*8 + b]);
+      s[i] ^= lane;
+    }
+    keccakF(s);
+  }
+  let hex = '';
+  for (let i = 0; i < 4; i++) for (let b = 0; b < 8; b++) hex += Number((s[i] >> BigInt(8*b)) & 0xffn).toString(16).padStart(2, '0');
+  return hex;
+}
+function toChecksum(lowerHex){ // lowerHex: 40 chars, no 0x
+  const h = keccak256(new TextEncoder().encode(lowerHex));
+  return lowerHex.split('').map((c, i) => parseInt(h[i], 16) >= 8 ? c.toUpperCase() : c).join('');
+}
+
+/* ---------- RPC ---------- */
+async function rpcBatch(url, calls){
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
+  try{
+    const r = await fetch(url, {method:'POST', headers:{'content-type':'application/json'}, signal:ctl.signal,
+      body: JSON.stringify(calls.map((c, i) => ({jsonrpc:'2.0', id:i, method:c[0], params:c[1]})))});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const arr = await r.json();
+    if (!Array.isArray(arr)) throw new Error('bad response');
+    const out = new Array(calls.length).fill(null);
+    for (const x of arr) out[x.id] = x.error ? null : x.result;
+    return out;
+  } finally { clearTimeout(t); }
+}
+async function queryChain(c, addr){
+  const calls = [['eth_getTransactionCount', [addr, 'latest']], ['eth_getBalance', [addr, 'latest']], ['eth_getCode', [addr, 'latest']]];
+  if (c.tokens) for (const t of TOKENS) calls.push(['eth_call', [{to:t.addr, data:'0x70a08231' + addr.slice(2).padStart(64, '0')}, 'latest']]);
+  const res = await rpcBatch(c.rpc, calls);
+  if (res[0] == null || res[1] == null) throw new Error('rpc');
+  return {
+    chain: c, nonce: BigInt(res[0]), bal: BigInt(res[1]), code: res[2] || '0x',
+    tokens: c.tokens ? TOKENS.map((t, i) => ({sym:t.sym, dec:t.dec, raw: res[3+i] && res[3+i] !== '0x' ? BigInt(res[3+i]) : 0n})) : [],
+  };
+}
+
+/* ---------- helpers ---------- */
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function fmt(raw, dec){
+  const base = 10n ** BigInt(dec), whole = raw / base, frac = (raw % base).toString().padStart(dec, '0').slice(0, 6).replace(/0+$/, '');
+  return whole.toLocaleString('en-US') + (frac ? '.' + frac : '');
+}
+const isDelegation = c => /^0xef0100[0-9a-f]{40}$/i.test(c);
+const isContract = c => c && c !== '0x' && !isDelegation(c);
+
+function looksSecret(s){
+  const t = s.trim(), words = t.split(/\s+/);
+  if ((words.length === 12 || words.length === 24) && words.every(w => /^[a-z]{3,8}$/.test(w))) return '看起來像助記詞';
+  if (/^(0x)?[0-9a-fA-F]{64}$/.test(t)) return '看起來像私鑰（或 32 bytes 的雜湊）';
+  return null;
+}
+
+function card(cls, badge, addr, why, extra, todo){
+  const link = addr.startsWith('0x') ? `<a href="https://etherscan.io/address/${esc(addr)}" target="_blank" rel="noopener">${esc(addr)}</a>` : esc(addr);
+  return `<div class="card ${cls}"><span class="badge">${badge}</span><div class="addr">${link}</div>
+    <div class="why">${why}</div>${extra || ''}${todo ? `<div class="todo">👉 ${todo}</div>` : ''}</div>`;
+}
+
+function chainTable(results){
+  let h = '<table><tr><th>鏈</th><th>已發出交易數</th><th>原生幣餘額</th></tr>';
+  for (const r of results){
+    if (r.error) h += `<tr><td>${r.chain.name}</td><td colspan="2" class="hint">查詢失敗</td></tr>`;
+    else h += `<tr class="${r.nonce > 0n ? 'sent' : ''}"><td>${r.chain.name}</td><td class="n">${r.nonce}</td><td class="n">${fmt(r.bal, 18)} ${r.chain.sym}</td></tr>`;
+  }
+  const eth = results.find(r => !r.error && r.chain.tokens);
+  const toks = eth ? eth.tokens.filter(t => t.raw > 0n) : [];
+  h += '</table>';
+  if (toks.length) h += `<div class="tok">Ethereum 上的代幣：${toks.map(t => `${fmt(t.raw, t.dec)} ${t.sym}`).join('、')}</div>`;
+  return h;
+}
+
+async function checkOne(raw){
+  const s = raw.trim();
+  const sec = looksSecret(s);
+  if (sec) return card('bad', '⛔ 請勿貼這個', '（內容已隱藏）', `${sec}。<b>不要把它貼到任何網站。</b>本頁沒有送出這段內容。`, '', '若已貼到其他網站，請把資產轉到新的錢包並重新產生助記詞。');
+  if (/\.eth$/i.test(s)) return card('info', '不支援 ENS', s, '請改貼 <code>0x</code> 開頭的 40 位地址。', '', '');
+  if (!/^0x[0-9a-fA-F]{40}$/.test(s)) {
+    const btc = /^(1|3|bc1)/.test(s) ? '這看起來像比特幣地址，請改用<a href="https://uniraymon.github.io/btc-quantum-check/" style="color:var(--blue)">比特幣版檢查器</a>。' : '不是以太坊地址格式（需要 <code>0x</code> + 40 個十六進位字元）。';
+    return card('info', '無法辨識', s.slice(0, 80), btc, '', '');
+  }
+  const body = s.slice(2);
+  const mixed = /[a-f]/.test(body) && /[A-F]/.test(body);
+  if (mixed && toChecksum(body.toLowerCase()) !== body)
+    return card('info', '地址無效', s, '大小寫校驗碼（EIP-55）不符，通常是打錯或少複製了字。', '', '請重新複製完整地址。');
+  const addr = '0x' + body.toLowerCase();
+
+  const results = await Promise.all(CHAINS.map(c => queryChain(c, addr).catch(e => ({chain:c, error:e}))));
+  const ok = results.filter(r => !r.error), failed = results.filter(r => r.error);
+  if (!ok.length) return card('info', '查詢失敗', addr, '無法連到 RPC（網路或對方限流）。請稍後再試，或到 etherscan.io 手動查這個地址的交易紀錄。', '', '');
+
+  const contractOn = ok.filter(r => isContract(r.code));
+  if (contractOn.length) return card('info', '合約地址', addr,
+    `這個地址在 ${contractOn.map(r => r.chain.name).join('、')} 是智慧合約（例如 Safe 多簽或代幣合約），沒有單一私鑰，本工具的判斷不適用。`, chainTable(results), '');
+
+  const sentOn = ok.filter(r => r.nonce > 0n);
+  const funded = ok.some(r => r.bal > 0n || r.tokens.some(t => t.raw > 0n));
+  const table = chainTable(results);
+  const partial = failed.length ? `<br><span class="hint">（${failed.map(r => r.chain.name).join('、')} 查詢失敗，結果可能不完整。）</span>` : '';
+
+  if (sentOn.length){
+    const where = sentOn.map(r => r.chain.name).join('、');
+    const why = `這個地址在 <b>${where}</b> 發出過交易，<b>公鑰已永久公開</b>。同一把私鑰在所有 EVM 鏈上是同一個地址，所以其他鏈上的資產也一併暴露。${partial}`;
+    return funded
+      ? card('bad', '🔴 已暴露，且仍有餘額', addr, why, table, '把資產轉到<b>從沒發出過交易</b>的新地址，之後不要再用舊地址收款。')
+      : card('warn', '⚠️ 已暴露（目前查到的餘額為 0）', addr, why, table, '<b>不要再用這個地址收款</b>：清空後再入的錢一樣是暴露的。');
+  }
+  if (failed.length) return card('warn', '🟡 目前查到未暴露（結果不完整）', addr, `已查詢的鏈上都沒發出過交易，但有鏈查詢失敗。${partial}`, table, '稍後再查一次。');
+  return card('safe', '🟢 未暴露', addr, '這個地址在所有查詢的鏈上都<b>沒發出過交易</b>，公鑰沒有因交易而公開。', table,
+    '之後第一次從這個地址發出交易，公鑰就會公開；到時請把資產搬到新地址，不要繼續沿用。');
+}
+
+const $in = document.getElementById('input'), $out = document.getElementById('results'), $go = document.getElementById('go');
+if ($go) $go.addEventListener('click', async () => {
+  if (looksSecret($in.value)) { $out.innerHTML = await checkOne($in.value); return; }
+  const lines = [...new Set($in.value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean))];
+  if (!lines.length){ $out.innerHTML = ''; return; }
+  $go.disabled = true; $go.textContent = '查詢中…';
+  $out.innerHTML = '';
+  for (const l of lines.slice(0, MAX)){
+    const holder = document.createElement('div');
+    holder.innerHTML = card('info', '查詢中…', esc(l.slice(0, 80)), '', '', '');
+    $out.appendChild(holder);
+    holder.innerHTML = await checkOne(l);
+  }
+  if (lines.length > MAX) $out.insertAdjacentHTML('beforeend', `<p class="hint">一次最多檢查 ${MAX} 個，其餘 ${lines.length - MAX} 個未查。</p>`);
+  $go.disabled = false; $go.textContent = '檢查';
+});
+</script>
+</body>
+</html>
